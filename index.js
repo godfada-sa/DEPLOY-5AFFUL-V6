@@ -2,20 +2,34 @@
 'use strict';
 
 // Upload this one file on a fresh Node.js panel: node index.js is already the
-
+// normal start command, so nothing has to be changed in the panel.
+//
+// It downloads 5AFFUL V6 from GitHub, unpacks it next to itself, installs the
+// packages and starts the bot. The bot's own entry point is supervisor.js, so
+// this installer never has to overwrite itself and `node index.js --update`
+// keeps working: it downloads the files again but keeps session/, data/,
+// accounts/ and config.env untouched.
+//
+//   node index.js            install on the first run, then start the bot
+//   node index.js --update   download the files again, then start the bot
+//   BOT_NO_START=1           install only
+//   BOT_SKIP_NPM=1           skip the npm install
+//   BOT_ARCHIVE_URL=...      use another .tar.gz/.zip or GitHub repository link
+//   BOT_FORCE_INSTALL=1      same as --update
+//
+// You can also paste your session IDs in SESSION_IDS below: they are written
+// into session_id.txt on start, so a fresh panel needs only this one file.
 
 // ==========================================================================
 //  YOUR SESSION IDS (optional)
 //
 //  Pair each number at https://fiveafful-pair.onrender.com and paste the IDs
 //  between the backticks, one per line. The first one is the main bot.
-//  For a second number write a name first:  shop=TFX-XXXX-XXXX-XXXX
+//  For a second number write a name first:  shop=5AFFUL-XXXX-XXXX-XXXX
 //  (without a name it becomes account2). Example:
 //
-//     const SESSION_IDS = `
-//     TFX-K7M2-9QXA-4BNP
-//     TFX-AB2C-DE3F-GH4J // for 2nd device
-//     `;
+//      5AFFUL-K7M2-9QXA-4BNP
+//      shop=5AFFUL-AB2C-DE3F-GH4J
 //
 //  Paste and start within 5 minutes: the site's IDs expire after 5 minutes.
 //  On start these IDs are copied into session_id.txt; IDs already there are
@@ -26,9 +40,17 @@ const SESSION_IDS = `
 
 `;
 
+// The login itself, base64 JSON, written here by the pairing site: one line per
+// device, in the same order as SESSION_IDS. It is written to session/creds.json
+// before the bot starts, so a panel that cannot reach the pairing site (a dead
+// host, a locked-down network) still starts from the link that was already made.
+const SAFFUL_CREDS = `
+`;
+
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const { spawn } = require('child_process');
@@ -72,18 +94,29 @@ const fail = (text) => {
 };
 
 // ----- session IDs pasted in SESSION_IDS above (same rules as core/sessionid.js) -----
-const ID_RE = /^TFX-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+// The brand in front of every ID is 5AFFUL.
+const PREFIX = '5AFFUL';
+const ID_RE = /^5AFFUL-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const SESSION_FILE = path.join(ROOT, 'session_id.txt');
 
 function normalizeId(raw) {
-  let id = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (id.startsWith('TFX')) id = id.slice(3);
-  if (id.length !== 12) return null;
-  const full = `TFX-${id.slice(0, 4)}-${id.slice(4, 8)}-${id.slice(8, 12)}`;
+  const flat = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let body = flat;
+  let head = PREFIX;
+  // a leading word is only the prefix when the 12-character body follows it
+  for (const name of [PREFIX]) {
+    if (flat.length === name.length + 12 && flat.startsWith(name)) {
+      body = flat.slice(name.length);
+      head = name;
+      break;
+    }
+  }
+  if (body.length !== 12) return null;
+  const full = `${head}-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}`;
   return ID_RE.test(full) ? full : null;
 }
 
-// one ID per line:  TFX-...,  SESSION_ID=TFX-...,  shop=TFX-...,  SESSION_ID_SHOP=TFX-...
+// one ID per line:  5AFFUL-...,  SESSION_ID=5AFFUL-...,  shop=5AFFUL-...,  SESSION_ID_SHOP=5AFFUL-...
 // lines starting with # or // are notes; doubles are ignored
 function sessionIdsFrom(text) {
   const out = [];
@@ -111,7 +144,7 @@ function sessionFileHeader() {
   return [
     '# 5AFFUL V6 SESSION ID',
     '# One session ID per line. The first line is the main bot.',
-    '# A second number: write a name first, e.g.  shop=TFX-XXXX-XXXX-XXXX',
+    '# A second number: write a name first, e.g.  shop=5AFFUL-XXXX-XXXX-XXXX',
     '# (without a name the bot calls it account2).',
     `# Get the IDs at ${PAIR_SITE} - they expire after 5 minutes.`,
     '',
@@ -137,7 +170,13 @@ function portSessionIds() {
     log(`the ${ids.length} session ID(s) in ${path.basename(__filename)} are already in session_id.txt`);
     return;
   }
-  const lines = missing.map((e) => `${e.label ? `${e.label}=` : 'SESSION_ID='}${e.id}`);
+  const lines = missing.map((e) => {
+    // a second and later ID gets a name, so the bot puts that number in its own
+    // account folder instead of calling it account2 by accident
+    const at = ids.findIndex((x) => x.id === e.id);
+    const label = e.label || (at > 0 ? `device-${at + 1}` : '');
+    return `${label ? `${label}=` : 'SESSION_ID='}${e.id}`;
+  });
   const text = there.size ? `${current.replace(/\s*$/, '')}\n${lines.join('\n')}\n` : `${sessionFileHeader()}${lines.join('\n')}\n`;
   try {
     fs.mkdirSync(ROOT, { recursive: true });
@@ -148,6 +187,94 @@ function portSessionIds() {
   }
 }
 
+
+// The login that came with this file: it is written before the bot starts, so a
+// panel that cannot reach the pairing site (a dead host, a locked-down network)
+// still comes up linked. A second number gets its own login in its own folder,
+// accounts/device-2/, which is where the bot keeps that device's session and data.
+//
+// Returns true when the main folder (session/) is linked after this call.
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+// Records that this ID already gave this folder its login, in the same file
+// core/sessionid.js writes (data/session-id.json, hash only). Without it the bot
+// would ask the site for an ID it has already spent on every single start.
+function markUsed(dataDir, id) {
+  if (!id) return;
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'session-id.json'), JSON.stringify({ hash: sha256(id), at: Date.now() }));
+  } catch (err) {
+    // worst case: one download attempt on the next start
+  }
+}
+
+function decodeCreds(line) {
+  try {
+    return JSON.parse(Buffer.from(line, 'base64').toString('utf8'));
+  } catch (err) {
+    return null;
+  }
+}
+
+const signedIn = (creds) => !!(creds && creds.registered && creds.me && creds.me.id);
+
+// 'there' = that folder is already linked, 'wrote' = the login was saved,
+// 'bad' / 'error' = not usable, the caller falls back to the plain session ID
+function linkFolder(sessionDir, dataDir, creds, id) {
+  const file = path.join(sessionDir, 'creds.json');
+  let there = null;
+  try {
+    there = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    there = null;
+  }
+  if (signedIn(there)) {
+    // the same login as this file: its ID is spent, remember that so nothing asks the site
+    if (creds && creds.me && creds.me.id && creds.me.id === there.me.id) markUsed(dataDir, id);
+    return 'there';
+  }
+  if (!creds || !creds.me || !creds.me.id) return 'bad';
+  if (!creds.registered) creds.registered = true; // a QR login has "me" but no flag
+  const shown = path.relative(ROOT, file).replace(/\\/g, '/');
+  try {
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(creds));
+    markUsed(dataDir, id);
+    log(`wrote the login for ${String(creds.me.id).split('@')[0].split(':')[0]} to ${shown}`);
+    return 'wrote';
+  } catch (err) {
+    log(`could not write ${shown}: ${err.message}`);
+    return 'error';
+  }
+}
+
+function portCreds() {
+  const lines =
+    typeof SAFFUL_CREDS === 'undefined'
+      ? []
+      : String(SAFFUL_CREDS)
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+  if (!lines.length) return false;
+  const ids = typeof SESSION_IDS === 'undefined' ? [] : sessionIdsFrom(SESSION_IDS);
+
+  // device 1 is the main folder
+  const main = linkFolder(path.join(ROOT, 'session'), path.join(ROOT, 'data'), decodeCreds(lines[0]), ids[0] && ids[0].id);
+  if (main === 'there') log('this panel is already linked; the login in this file was not used');
+  if (main === 'bad') log('the login in this file is not readable; link again on the site');
+
+  // every further login is another number: its own account folder, its own data
+  for (let i = 1; i < lines.length; i += 1) {
+    const label = (ids[i] && ids[i].label) || `device-${i + 1}`;
+    const dir = path.join(ROOT, 'accounts', label);
+    const state = linkFolder(path.join(dir, 'session'), path.join(dir, 'data'), decodeCreds(lines[i]), ids[i] && ids[i].id);
+    if (state === 'wrote') log(`device ${i + 1} gets its own login in accounts/${label}/`);
+    if (state === 'bad') log(`the login for device ${i + 1} in this file is not readable; link that number again`);
+  }
+  return main === 'there' || main === 'wrote';
+}
 
 function readMarker() {
   try {
@@ -461,9 +588,17 @@ function startBot() {
     return;
   }
 
-  // IDs pasted in SESSION_IDS above go to session_id.txt first, so they survive
-  // a failed download and the install never has to touch them again
+  // The logins that came with the file are written first: session/creds.json for
+  // device 1, accounts/device-2/ for a second number. That is what lets a panel
+  // start even when it cannot reach the pairing site.
+  const linked = portCreds();
+
+  // The IDs still go to session_id.txt, always: the bot reads that file to find a
+  // second number and give it its own account. A spent ID is harmless there because
+  // the login above already marked it used (data/session-id.json), so nothing goes
+  // back to the site for it. The file is also where the person expects to see it.
   portSessionIds();
+  if (linked) log('linked from the file; nothing is fetched from the pairing site');
 
   await install();
 

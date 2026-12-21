@@ -89,13 +89,13 @@ root@safful:~$ open https://fiveafful-pair.onrender.com
 [  ..  ] request link code
 [  OK  ] open WhatsApp -> Linked devices -> Link a device
 [  OK  ] enter the code (or scan the QR)
-[ DONE ] session ID received:  TFX-XXXX-XXXX-XXXX
+[ DONE ] session ID received:  5AFFUL-XXXX-XXXX-XXXX
 ```
 
 1. Open **https://fiveafful-pair.onrender.com**.
 2. In WhatsApp on the bot phone: **Linked devices → Link a device**.
 3. If the pairing code is not accepted, use the **QR code** option.
-4. The site gives you a session ID like `TFX-K7M2-9QXA-4BNP`.
+4. The site gives you a session ID like `5AFFUL-K7M2-9QXA-4BNP`.
 
 > [!WARNING]
 > The session ID burns **once** and dies in **5 minutes**. Paste it and boot within that window. If it expired, pair again and use the new ID.
@@ -115,7 +115,7 @@ STEP 04  ->  bot online
 
 ```js
 const SESSION_IDS = `
-TFX-XXXX-XXXX-XXXX
+5AFFUL-XXXX-XXXX-XXXX
 `;
 ```
 
@@ -123,8 +123,8 @@ A second number goes on a new line with a name:
 
 ```js
 const SESSION_IDS = `
-TFX-XXXX-XXXX-XXXX
-shop=TFX-YYYY-YYYY-YYYY
+5AFFUL-XXXX-XXXX-XXXX
+shop=5AFFUL-YYYY-YYYY-YYYY
 `;
 ```
 
